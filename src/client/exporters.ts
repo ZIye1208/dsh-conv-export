@@ -204,46 +204,60 @@ export interface RasterExportOptions {
  */
 class RasterStage {
   private constructor(
-    private readonly stage: HTMLElement,
+    /** 导出正文根（隔离在 shadow tree 里，光栅也从它克隆）。 */
+    private readonly root: HTMLElement,
+    /** 离屏宿主（dispose 时整体移除）。 */
+    private readonly host: HTMLElement,
     /** 整篇内容高度（CSS px，已封顶 MAX_TOTAL_CSS_HEIGHT）。 */
     readonly totalHeight: number,
   ) {}
 
   /**
-   * 构建舞台：组装导出 HTML → 离屏挂载 → 内联图片 → 布局沉淀 → 测高。
+   * 构建舞台：组装导出 HTML → 内联图片 → 挂进 shadow tree → 布局沉淀 → 测高。
+   *
+   * 测高必须在**隔离样式环境**里做。`tile()` 的光栅把序列化结果塞进
+   * `<img src="data:image/svg+xml,…">` 渲染，那里只有 EXPORT_CSS 生效；
+   * 若在宿主文档里直接量（历史实现），应用样式表会一并命中正文里的裸标签
+   * 与 `GRA1Wq_*` 类，块间距与光栅时不同，量出的高度偏矮 → 长图底部被裁。
+   * shadow tree 屏蔽宿主的标签/类规则，只剩 UA 默认 + EXPORT_CSS，
+   * 与光栅环境一致。
    * @param title - 会话标题。
    * @param messages - 抽取出的对话回合。
    */
   static async create(title: string, messages: readonly ExtractedMessage[]): Promise<RasterStage> {
-    const stage = document.createElement('div')
-    stage.style.cssText = 'position:fixed;left:-100000px;top:0;'
-      + `width:${IMAGE_WIDTH}px;pointer-events:none;z-index:-1;`
-    const style = document.createElement('style')
-    style.textContent = EXPORT_CSS
-    stage.appendChild(style)
-    const content = document.createElement('div')
-    content.innerHTML = buildExportHtml(title, messages)
-    stage.appendChild(content)
-    document.body.appendChild(stage)
+    const host = document.createElement('div')
+    // ROOT_DECL 落在宿主上：shadow tree 继承 font/color/line-height，
+    // 与光栅时克隆根上的 ROOT_DECL 对齐。
+    host.style.cssText = 'position:fixed;left:-100000px;top:0;'
+      + `width:${IMAGE_WIDTH}px;pointer-events:none;z-index:-1;${ROOT_DECL}`
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = `<style>${EXPORT_CSS}</style>`
+    const root = document.createElement('div')
+    root.innerHTML = buildExportHtml(title, messages)
+    shadow.appendChild(root)
+    document.body.appendChild(host)
     try {
-      await inlineImages(stage)
+      await inlineImages(root)
       // 等待内联图片完成布局沉淀：双 rAF 保证样式计算与布局均已落定
       // （比固定延时更快也更确定；无 rAF 的环境退回立即继续）。
       await new Promise<void>(resolve => {
         if (typeof requestAnimationFrame !== 'function') { resolve(); return }
         requestAnimationFrame(() => { requestAnimationFrame(() => resolve()) })
       })
-      const totalHeight = Math.max(1, Math.min(Math.ceil(stage.scrollHeight), MAX_TOTAL_CSS_HEIGHT))
-      return new RasterStage(stage, totalHeight)
+      // rect 是布局真值；异常环境（shadow 未布局）退回 scrollHeight 兜底。
+      const rectHeight = root.getBoundingClientRect().height
+      const measured = Math.ceil(rectHeight > 0 ? rectHeight : root.scrollHeight)
+      const totalHeight = Math.max(1, Math.min(measured, MAX_TOTAL_CSS_HEIGHT))
+      return new RasterStage(root, host, totalHeight)
     } catch (error) {
-      stage.remove()
+      host.remove()
       throw error
     }
   }
 
   /** 移除离屏舞台（幂等）。 */
   dispose(): void {
-    this.stage.remove()
+    this.host.remove()
   }
 
   /**
@@ -256,15 +270,19 @@ class RasterStage {
    */
   async tile(offset: number, height: number): Promise<HTMLCanvasElement> {
     // 序列化干净克隆：不带离屏偏移（否则内容会移出 SVG 视口），显式
-    // XHTML 命名空间保证 foreignObject 载荷格式合法；原 body 样式声明
-    // 直接落到克隆根节点（foreignObject 内无 body 元素）。
-    const clone = this.stage.cloneNode(true) as HTMLElement
-    clone.setAttribute(
+    // XHTML 命名空间保证 foreignObject 载荷格式合法；样式声明直接落到
+    // 克隆根节点（foreignObject 内无 body 元素），字体/颜色与 shadow
+    // 宿主上的 ROOT_DECL 一致，量高与光栅才是同一套布局。
+    const wrapper = document.createElement('div')
+    wrapper.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
+    wrapper.setAttribute(
       'style',
       `${ROOT_DECL}width:${IMAGE_WIDTH}px;background:#ffffff;transform:translateY(-${offset}px);`,
     )
-    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
-    const serialized = new XMLSerializer().serializeToString(clone)
+    wrapper.appendChild(document.createElement('style')).textContent = EXPORT_CSS
+    wrapper.appendChild(this.root.cloneNode(true))
+    const serialized = new XMLSerializer().serializeToString(wrapper)
+
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${IMAGE_WIDTH}" height="${height}">`
       + `<foreignObject width="100%" height="100%">${serialized}</foreignObject></svg>`
 

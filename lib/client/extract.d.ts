@@ -6,9 +6,9 @@
  * Selectors come from the stock web app's rendered DOM (verified against a
  * live session): user turns hang under a row whose CSS-module class ends in
  * `_userRow` (bubble text inside `[class*="_bubble"]`); assistant turns are
- * rendered markdown under `[class*="_markdown_"]`. Class names are
- * hash-prefixed (`gdEzaW_userRow`), so attribute-contains matching is the
- * stable contract.
+ * rendered markdown under `[class*="_markdown"]`. Class names are built as
+ * `<hash>_<local>` (`LOmM4q_userRow`, `GRA1Wq_markdown`), so attribute-contains
+ * matching on the local name is the stable contract.
  *
  * No cordis, no React — pure DOM helpers, unit-testable against jsdom.
  */
@@ -18,8 +18,12 @@ export declare const SCROLL_SELECTOR = "[data-conversation-scroll]";
 export declare const USER_ROW_SELECTOR = "[class*=\"_userRow\"]";
 /** Selector matching the user bubble inside the row. */
 export declare const USER_BUBBLE_SELECTOR = "[class*=\"_bubble\"]";
-/** Selector matching an assistant turn's rendered markdown container. */
-export declare const ASSISTANT_MD_SELECTOR = "[class*=\"_markdown_\"]";
+/**
+ * Selector matching an assistant turn's rendered markdown container.
+ * The `_icon` exclusion keeps file-type glyphs out of the result: they carry
+ * both `sg_o6G_icon` and a type class such as `sg_o6G_markdown`.
+ */
+export declare const ASSISTANT_MD_SELECTOR = "[class*=\"_markdown\"]:not([class*=\"_icon\"])";
 /** Selector of the header breadcrumb segment carrying the session title. */
 export declare const TITLE_SELECTOR = "[class*=\"crumbSeg\"]";
 /** One extracted turn of the conversation. */

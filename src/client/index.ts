@@ -70,8 +70,13 @@ interface SlotProps {
  * @param el - the freshly mounted per-turn button.
  */
 function adoptStripLook(el: HTMLElement): void {
-  const strip = el.parentElement
-  if (strip === null) return
+  const host = el.parentElement
+  if (host === null) return
+  // DSH >= 0.2.3 wraps every list-slot entry in a `[data-slot-item]` anchor
+  // (`display: contents`), so `parentElement` is that wrapper - the action
+  // strip itself is one level above it. Older builds have no wrapper, hence
+  // the fallback to the raw parent.
+  const strip = host.closest('[data-slot-item]')?.parentElement ?? host
   const buttons = Array.from(strip.querySelectorAll('button'))
     .filter((node): node is HTMLButtonElement =>
       node !== el && !node.classList.contains(TURN_BUTTON_CLASS))

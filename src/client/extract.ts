@@ -6,9 +6,9 @@
  * Selectors come from the stock web app's rendered DOM (verified against a
  * live session): user turns hang under a row whose CSS-module class ends in
  * `_userRow` (bubble text inside `[class*="_bubble"]`); assistant turns are
- * rendered markdown under `[class*="_markdown_"]`. Class names are
- * hash-prefixed (`gdEzaW_userRow`), so attribute-contains matching is the
- * stable contract.
+ * rendered markdown under `[class*="_markdown"]`. Class names are built as
+ * `<hash>_<local>` (`LOmM4q_userRow`, `GRA1Wq_markdown`), so attribute-contains
+ * matching on the local name is the stable contract.
  *
  * No cordis, no React — pure DOM helpers, unit-testable against jsdom.
  */
@@ -19,8 +19,12 @@ export const SCROLL_SELECTOR = '[data-conversation-scroll]'
 export const USER_ROW_SELECTOR = '[class*="_userRow"]'
 /** Selector matching the user bubble inside the row. */
 export const USER_BUBBLE_SELECTOR = '[class*="_bubble"]'
-/** Selector matching an assistant turn's rendered markdown container. */
-export const ASSISTANT_MD_SELECTOR = '[class*="_markdown_"]'
+/**
+ * Selector matching an assistant turn's rendered markdown container.
+ * The `_icon` exclusion keeps file-type glyphs out of the result: they carry
+ * both `sg_o6G_icon` and a type class such as `sg_o6G_markdown`.
+ */
+export const ASSISTANT_MD_SELECTOR = '[class*="_markdown"]:not([class*="_icon"])'
 /** Selector of the header breadcrumb segment carrying the session title. */
 export const TITLE_SELECTOR = '[class*="crumbSeg"]'
 
@@ -64,14 +68,21 @@ export function extractMessages(scope?: HTMLElement | null): ExtractedMessage[] 
   if (port === null) return []
   const nodes = port.querySelectorAll<HTMLElement>(`${USER_ROW_SELECTOR}, ${ASSISTANT_MD_SELECTOR}`)
   const out: ExtractedMessage[] = []
+  const seen = new Set<Element>()
   for (const node of nodes) {
     if (node.matches(USER_ROW_SELECTOR)) {
       const message = fromUserRow(node)
       if (message !== null) out.push(message)
-    } else {
-      const message = fromMarkdownNode(node)
-      if (message !== null) out.push(message)
+      continue
     }
+    // 同一回复的多个正文片段共享一个 chat node：按 node 只收一次，整段拼起来。
+    const owner = node.closest(NODE_ATTR)
+    if (owner !== null) {
+      if (seen.has(owner)) continue
+      seen.add(owner)
+    }
+    const message = fromBodies(bodiesInNode(node))
+    if (message !== null) out.push(message)
   }
   return out
 }
@@ -99,6 +110,54 @@ export function fromMarkdownNode(node: HTMLElement): ExtractedMessage | null {
   const text = (node.textContent ?? '').trim()
   if (text === '') return null
   return { role: 'assistant', text, html: node.innerHTML }
+}
+
+/** Attribute DSH renders on every chat flow item; it scopes one reply. */
+const NODE_ATTR = '[data-chat-anchor-key]'
+
+/**
+ * Every outermost markdown body of the chat node that owns `md`. One reply can
+ * render several text segments (text / reasoning / tool steps interleaved), so
+ * a turn's content is the concatenation of the bodies sharing its node.
+ * @param md - one markdown container of the turn.
+ * @returns the bodies in document order; `[md]` when no node owns it.
+ */
+function bodiesInNode(md: HTMLElement): HTMLElement[] {
+  const node = md.closest(NODE_ATTR)
+  if (node === null) return [md]
+  const seq = Array.from(node.querySelectorAll<HTMLElement>(`${USER_ROW_SELECTOR}, ${ASSISTANT_MD_SELECTOR}`))
+    .filter((el) => el.matches(USER_ROW_SELECTOR) || el.closest(NODE_ATTR) === node)
+  const at = seq.indexOf(md)
+  if (at < 0) return [md]
+  const out: HTMLElement[] = [md]
+  // 只收与 `md` 连续相邻的正文（中间隔着用户提问就属于另一轮）；卡片里嵌套的
+  // 次要 markdown 跳过不收。
+  for (let i = at - 1; i >= 0; i--) {
+    const el = seq[i]
+    if (el === undefined || el.matches(USER_ROW_SELECTOR)) break
+    if (outermostOwner(el) === null) out.unshift(el)
+  }
+  for (let i = at + 1; i < seq.length; i++) {
+    const el = seq[i]
+    if (el === undefined || el.matches(USER_ROW_SELECTOR)) break
+    if (outermostOwner(el) === null) out.push(el)
+  }
+  return out
+}
+
+/**
+ * Assemble one assistant turn out of several rendered bodies: text joined by a
+ * blank line, html concatenated in document order.
+ * @param bodies - the turn's outermost markdown containers.
+ * @returns the turn, or null when none of them renders text.
+ */
+function fromBodies(bodies: readonly HTMLElement[]): ExtractedMessage | null {
+  const text = bodies
+    .map((body) => (body.textContent ?? '').trim())
+    .filter((part) => part !== '')
+    .join('\n\n')
+  if (text === '') return null
+  return { role: 'assistant', text, html: bodies.map((body) => body.innerHTML).join('') }
 }
 
 /** Class shared by every per-turn export button (strip entry + CSS hooks). */
@@ -153,7 +212,7 @@ export function extractTurn(anchor: Element, messageId?: string): TurnExtract | 
   if (md === null) md = precedingMarkdown(port, anchor, bodies)
   if (md === null) return null
 
-  const message = fromMarkdownNode(md)
+  const message = fromBodies(bodiesInNode(md))
   if (message === null) return null
 
   const ordered = messageRows(port)

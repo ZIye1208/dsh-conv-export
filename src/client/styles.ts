@@ -81,14 +81,16 @@ const STYLE_TEXT = `
 /* ---- per-turn export entry (assistant-actions strip) ----
    挂载时会把同排按钮的 class 抄过来（adoptStripLook），因此颜色、尺寸、
    hover 与皮肤样式天然一致；下面 :where() 的兜底基础式特异性为 0，
-   只在没抄到 class（同排尚无其它按钮）时生效，绝不与主题抢优先级。 */
+   只在没抄到 class（同排尚无其它按钮，或 DSH 的 [data-slot-item] 包装让
+   兄弟查找失手）时生效，绝不与主题抢优先级。兜底色显式取三级文字色，
+   与同排其余动作按钮一致，避免回落到继承的正文主色而显得偏亮。 */
 :where(.dsh-conv-export-turn) {
   appearance: none;
   align-items: center;
   background: transparent;
   border: 0;
   border-radius: 8px;
-  color: inherit;
+  color: var(--dsw-alias-label-tertiary, currentColor);
   cursor: pointer;
   display: inline-flex;
   height: 28px;
